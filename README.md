@@ -21,3 +21,5 @@ A browser page that puts a tattoo design on a 3D body: tap the body to place the
 - Does not export a print-ready file.
 
 Demo build by the5vs. Not a client deliverable.
+
+This is the live tattoo try-on. `ink-photo` is the earlier photographed version and is archived.
