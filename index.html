@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink — see it on the body</title>
+<style>
+  :root{ --ink:#0b0b0d; --line:#232329; --dim:#8b8b95; --warm:#e7c9a3; }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--ink);color:#f2efe9;
+    font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  #stage{position:fixed;inset:0;
+    background:
+      radial-gradient(60% 55% at 50% 32%, #2a2521 0%, #141317 45%, #0b0b0d 100%);}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  header{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;
+    align-items:flex-start;padding:26px 30px;pointer-events:none;z-index:3}
+  .brand{font-size:13px;letter-spacing:.34em;text-transform:uppercase;color:#f2efe9}
+  .brand span{color:var(--warm)}
+  .tag{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);text-align:right;line-height:1.7}
+  #hint{position:fixed;left:30px;bottom:196px;font-size:12px;color:var(--dim);letter-spacing:.04em;z-index:3;transition:opacity .5s}
+  #panel{position:fixed;left:0;right:0;bottom:0;z-index:4;padding:18px 24px 22px;
+    background:linear-gradient(to top, rgba(8,8,10,.96) 40%, rgba(8,8,10,.72) 75%, rgba(8,8,10,0));
+    border-top:1px solid var(--line);backdrop-filter:blur(6px)}
+  .row{display:flex;gap:26px;align-items:center;flex-wrap:wrap;justify-content:center}
+  .group{display:flex;align-items:center;gap:10px}
+  .label{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--dim);margin-right:2px}
+  .designs{display:flex;gap:8px}
+  .design{width:46px;height:46px;border:1px solid var(--line);border-radius:6px;background:#111114;
+    cursor:pointer;display:grid;place-items:center;padding:4px;transition:.18s}
+  .design img{width:100%;height:100%;object-fit:contain;filter:invert(1) opacity(.75)}
+  .design:hover{border-color:#3a3a42}
+  .design.on{border-color:var(--warm);background:#191612}
+  .design.on img{filter:invert(1) opacity(1)}
+  input[type=range]{-webkit-appearance:none;width:104px;height:2px;background:#33333b;border-radius:2px;outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
+    background:var(--warm);cursor:pointer;border:none}
+  .skin{width:20px;height:20px;border-radius:50%;cursor:pointer;border:2px solid transparent}
+  .skin.on{border-color:#f2efe9}
+  .chip{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#cfcac2;background:#141418;
+    border:1px solid var(--line);border-radius:999px;padding:7px 12px;cursor:pointer;transition:.18s}
+  .chip:hover{border-color:#3a3a42;color:#fff}
+  .chip.on{border-color:var(--warm);color:var(--warm)}
+  .note{position:fixed;right:30px;top:96px;max-width:250px;font-size:11px;line-height:1.6;color:#6f6f78;
+    text-align:right;z-index:3}
+  .note b{color:#9a9aa4;font-weight:500}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;background:var(--ink);z-index:9;
+    font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:var(--dim);transition:opacity .6s}
+  @media (max-width:720px){
+    header{padding:18px 16px}
+    #hint,#panel{bottom:0}
+    #hint{display:none}
+    .note{display:none}
+    #panel{padding:12px 12px 16px}
+    .row{gap:14px}
+    input[type=range]{width:74px}
+    .design{width:38px;height:38px}
+  }
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+
+<header>
+  <div class="brand">Ink <span>/</span> try&#8209;on</div>
+  <div class="tag">3D tattoo preview<br>live in the browser</div>
+</header>
+
+<div id="hint">Click anywhere on the body to place the design. Drag to orbit, scroll to zoom.</div>
+
+<div class="note">
+  <b>What this is:</b> a real 3D body mesh with the design projected onto its surface, not a photo overlay.
+  The model is a low&#8209;poly mannequin, so it reads as a mannequin, not a person.
+</div>
+
+<div id="panel">
+  <div class="row">
+    <div class="group"><div class="label">Design</div><div class="designs" id="designs"></div></div>
+    <div class="group"><div class="label">Size</div><input id="size" type="range" min="4" max="26" step="0.5" value="12"></div>
+    <div class="group"><div class="label">Rotate</div><input id="rot" type="range" min="-180" max="180" step="1" value="0"></div>
+    <div class="group"><div class="label">Skin</div><div id="skins" style="display:flex;gap:6px"></div></div>
+    <div class="group"><div class="label">Place</div><div id="parts" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+  </div>
+</div>
+
+<div id="loading">Loading body…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, innerWidth/innerHeight, 1, 2000);
+const fitDist = () => (innerWidth/innerHeight < 1 ? 380 : 252);
+camera.position.set(-fitDist()*0.55, 124, fitDist()*0.82);
+
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 112, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.075;
+controls.enablePan = false;
+controls.minDistance = 110;
+controls.maxDistance = 420;
+controls.minPolarAngle = 0.5;
+controls.maxPolarAngle = 1.62;
+controls.rotateSpeed = 0.85;
+
+// lights
+scene.add(new THREE.HemisphereLight(0xbcc4d6, 0x1a1714, 0.55));
+
+const key = new THREE.DirectionalLight(0xffe0bd, 2.6);
+key.position.set(-120, 210, 170);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.camera.near = 60; key.shadow.camera.far = 620;
+key.shadow.camera.left = -170; key.shadow.camera.right = 170;
+key.shadow.camera.top = 260; key.shadow.camera.bottom = -40;
+key.shadow.bias = -0.02;
+key.shadow.normalBias = 2.5;
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x9fb6ff, 2.2);
+rim.position.set(190, 150, -160);
+scene.add(rim);
+
+const fill = new THREE.DirectionalLight(0xffd9b8, 0.55);
+fill.position.set(160, 90, 120);
+scene.add(fill);
+
+// shadow catcher
+const floor = new THREE.Mesh(
+  new THREE.CircleGeometry(320, 64),
+  new THREE.ShadowMaterial({ color:0x000000, opacity:0.55 })
+);
+floor.rotation.x = -Math.PI/2;
+floor.position.y = 0.2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// ---------- designs: line art drawn on canvas, no image assets ----------
+function designCanvas(draw, size=512){
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d');
+  x.translate(size/2, size/2);
+  x.strokeStyle = '#0a0a0a'; x.fillStyle = '#0a0a0a';
+  x.lineWidth = size*0.035; x.lineCap = 'round'; x.lineJoin = 'round';
+  draw(x, size);
+  return c;
+}
+const DESIGN = {
+  snake(x, s){
+    const u = s/512;
+    x.beginPath();
+    x.moveTo(-150*u, 150*u);
+    x.bezierCurveTo(-60*u, 90*u, -170*u, 10*u, -60*u, -30*u);
+    x.bezierCurveTo(40*u, -70*u, 130*u, -30*u, 120*u, 40*u);
+    x.bezierCurveTo(112*u, 96*u, 40*u, 100*u, 30*u, 60*u);
+    x.stroke();
+    x.beginPath();
+    x.moveTo(30*u, 60*u);
+    x.bezierCurveTo(24*u, 26*u, 74*u, 4*u, 112*u, -22*u);
+    x.bezierCurveTo(140*u, -42*u, 150*u, -76*u, 132*u, -104*u);
+    x.stroke();
+    x.beginPath(); x.ellipse(122*u, -118*u, 34*u, 26*u, -0.35, 0, Math.PI*2); x.fill();
+    x.fillStyle = '#fff';
+    x.beginPath(); x.arc(136*u, -126*u, 5.5*u, 0, Math.PI*2); x.fill();
+    x.fillStyle = '#0a0a0a';
+    for(let i=0;i<7;i++){
+      const a = i*0.5;
+      x.beginPath(); x.moveTo((-120+i*26)*u, (60-i*16)*u);
+      x.lineTo((-132+i*26)*u, (44-i*16)*u); x.stroke();
+    }
+  },
+  rose(x, s){
+    const u = s/512;
+    for(let i=0;i<4;i++){
+      const r = (150 - i*32)*u;
+      x.beginPath(); x.arc(0, -10*u, r, 0.5*i, 4.2 + 0.5*i); x.stroke();
+    }
+    x.beginPath(); x.arc(0, -10*u, 22*u, 0, Math.PI*2); x.fill();
+    x.beginPath();
+    x.moveTo(-10*u, 140*u); x.bezierCurveTo(-30*u, 190*u, 20*u, 210*u, 4*u, 246*u);
+    x.stroke();
+    x.beginPath();
+    x.moveTo(-16*u, 178*u); x.bezierCurveTo(-90*u, 150*u, -110*u, 190*u, -70*u, 214*u);
+    x.bezierCurveTo(-40*u, 230*u, -20*u, 200*u, -16*u, 186*u); x.stroke();
+  },
+  dagger(x, s){
+    const u = s/512;
+    x.beginPath();
+    x.moveTo(0, -230*u); x.lineTo(34*u, -120*u); x.lineTo(34*u, 120*u); x.lineTo(-34*u, 120*u); x.lineTo(-34*u, -120*u);
+    x.closePath(); x.stroke();
+    x.beginPath(); x.moveTo(0, -230*u); x.lineTo(0, 120*u); x.stroke();
+    x.beginPath(); x.moveTo(-96*u, 120*u); x.lineTo(96*u, 120*u); x.stroke();
+    x.beginPath(); x.moveTo(0, 120*u); x.lineTo(0, 230*u); x.stroke();
+    x.beginPath(); x.arc(0, 244*u, 20*u, 0, Math.PI*2); x.stroke();
+  },
+  moth(x, s){
+    const u = s/512;
+    x.beginPath(); x.ellipse(0, 0, 20*u, 92*u, 0, 0, Math.PI*2); x.stroke();
+    for(const dir of [-1,1]){
+      x.beginPath();
+      x.moveTo(6*u*dir, -30*u);
+      x.bezierCurveTo(90*u*dir, -150*u, 210*u*dir, -120*u, 196*u*dir, -26*u);
+      x.bezierCurveTo(186*u*dir, 34*u, 90*u*dir, 40*u, 10*u*dir, 6*u);
+      x.stroke();
+      x.beginPath();
+      x.moveTo(8*u*dir, 20*u);
+      x.bezierCurveTo(70*u*dir, 90*u, 150*u*dir, 120*u, 150*u*dir, 178*u);
+      x.bezierCurveTo(120*u*dir, 196*u, 40*u*dir, 150*u, 8*u*dir, 80*u);
+      x.stroke();
+      x.beginPath(); x.moveTo(10*u*dir, -70*u);
+      x.bezierCurveTo(30*u*dir, -130*u, 60*u*dir, -160*u, 74*u*dir, -196*u); x.stroke();
+    }
+    x.beginPath(); x.arc(-18*u, -96*u, 12*u, 0, Math.PI*2); x.stroke();
+    x.beginPath(); x.arc(18*u, -96*u, 12*u, 0, Math.PI*2); x.stroke();
+  },
+  orb(x, s){
+    const u = s/512;
+    x.beginPath(); x.arc(0,0,180*u,0,Math.PI*2); x.stroke();
+    x.beginPath(); x.arc(0,0,150*u,0,Math.PI*2); x.stroke();
+    for(let i=0;i<16;i++){
+      const a = i*Math.PI/8;
+      x.beginPath();
+      x.moveTo(Math.cos(a)*150*u, Math.sin(a)*150*u);
+      x.lineTo(Math.cos(a)*(i%2?186:206)*u, Math.sin(a)*(i%2?186:206)*u);
+      x.stroke();
+    }
+    x.beginPath(); x.arc(0,0,74*u,0,Math.PI*2); x.fill();
+    x.fillStyle='#fff';
+    x.beginPath(); x.arc(24*u,-16*u,58*u,0,Math.PI*2); x.fill();
+  },
+  script(x, s){
+    const u = s/512;
+    x.font = `italic ${150*u}px Georgia, "Times New Roman", serif`;
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('stay', 0, -70*u);
+    x.fillText('wild', 0, 80*u);
+    x.lineWidth = s*0.012;
+    x.beginPath(); x.moveTo(-150*u, 150*u); x.bezierCurveTo(-60*u, 176*u, 60*u, 120*u, 150*u, 150*u); x.stroke();
+  }
+};
+const DESIGN_ORDER = ['moth','rose','dagger','orb','snake','script'];
+const textures = {};
+for (const k of DESIGN_ORDER){
+  const tex = new THREE.CanvasTexture(designCanvas(DESIGN[k]));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  textures[k] = tex;
+}
+
+// ---------- state ----------
+const SKINS = ['#f0d3bb','#e0b393','#c48f68','#9a6440','#6b4227'];
+let state = { design:'moth', size:12, rot:0, skin:SKINS[2] };
+let body = null;
+
+const loader = new GLTFLoader();
+loader.load('body.glb', (gltf) => {
+  body = gltf.scene.getObjectByProperty('isMesh', true);
+  body.traverse(o => { if(o.isMesh){ o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; } });
+  body.material = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(state.skin), roughness: 0.62, metalness: 0.0,
+    envMapIntensity: 0.4
+  });
+  scene.add(body);
+  document.getElementById('loading').style.opacity = 0;
+  setTimeout(()=>document.getElementById('loading').remove(), 700);
+  placePreset('upperarm');
+  window.__THREE = THREE;
+  window.__cam = { camera, controls, body, get decals(){ return decals; } };
+  window.__dbg = () => ({ decals: decals.length, tris: decals[0] ? decals[0].geometry.attributes.position.count/3 : 0, local: lastLocal });
+  window.__ready = true;
+}, undefined, (e) => {
+  document.getElementById('loading').textContent = 'Could not load body';
+  window.__err = String(e);
+  console.error(e);
+});
+
+// ---------- decal placement ----------
+const raycaster = new THREE.Raycaster();
+const tmpInv = new THREE.Matrix4();
+
+let lastLocal = null;
+let decals = [];
+
+function addDecal(localPoint, localNormal){
+  if (!body) return;
+  lastLocal = { p: localPoint.clone(), n: localNormal.clone() };
+  for (const d of decals) { d.geometry.dispose(); d.material.dispose(); body.remove(d); }
+  decals = [];
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1), localNormal.clone().normalize());
+  const e = new THREE.Euler().setFromQuaternion(q);
+  e.z += THREE.MathUtils.degToRad(state.rot);
+  const s = state.size;
+  const geo = new DecalGeometry(body, localPoint, e, new THREE.Vector3(s, s, s*2.4));
+  const mat = new THREE.MeshStandardMaterial({
+    map: textures[state.design], transparent:true, depthTest:true, depthWrite:false,
+    polygonOffset:true, polygonOffsetFactor:-8, roughness:0.9, metalness:0.0,
+    opacity:0.9
+  });
+  const decal = new THREE.Mesh(geo, mat);
+  decal.renderOrder = 3;
+  body.add(decal);
+  decals.push(decal);
+}
+function reapply(){ if (lastLocal) addDecal(lastLocal.p, lastLocal.n); }
+
+function placeFromWorld(worldPoint, worldNormal){
+  if (!body) return;
+  tmpInv.copy(body.matrixWorld).invert();
+  addDecal(body.worldToLocal(worldPoint.clone()), worldNormal.clone().transformDirection(tmpInv).normalize());
+}
+
+function castPreset(from, to){
+  if (!body) return null;
+  const f = new THREE.Vector3(...from), t = new THREE.Vector3(...to);
+  const dir = t.clone().sub(f).normalize();
+  raycaster.set(f, dir);
+  const hits = raycaster.intersectObject(body, true);
+  return hits.length ? hits[0] : null;
+}
+
+const PRESETS = {
+  forearm:  { from:[-300, 120, 90],  to:[-28, 100, 0],  label:'Forearm' },
+  upperarm: { from:[-300, 150, 90],  to:[-22, 128, 0],  label:'Upper arm' },
+  chest:    { from:[0, 132, 260],    to:[0, 132, 0],    label:'Chest' },
+  back:     { from:[0, 132, -260],   to:[0, 132, 0],    label:'Back' },
+  thigh:    { from:[-160, 72, 200],  to:[-11, 72, 0],   label:'Thigh' }
+};
+function placePreset(key){
+  const p = PRESETS[key];
+  if (!p) return;
+  const hit = castPreset(p.from, p.to);
+  if (hit) placeFromWorld(hit.point, hit.face.normal.clone().transformDirection(body.matrixWorld).normalize());
+  document.querySelectorAll('#parts .chip').forEach(c => c.classList.toggle('on', c.dataset.k === key));
+}
+
+// click to place
+let down = null;
+canvas.addEventListener('pointerdown', e => { down = {x:e.clientX, y:e.clientY}; });
+canvas.addEventListener('pointerup', e => {
+  if (!down) return;
+  const moved = Math.hypot(e.clientX-down.x, e.clientY-down.y);
+  down = null;
+  if (moved > 6 || !body) return;
+  const r = canvas.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1, -((e.clientY-r.top)/r.height)*2+1), camera);
+  const hits = raycaster.intersectObject(body, true);
+  if (hits.length) placeFromWorld(hits[0].point, hits[0].face.normal.clone().transformDirection(body.matrixWorld).normalize());
+});
+
+// ---------- UI ----------
+const designsEl = document.getElementById('designs');
+for (const k of DESIGN_ORDER){
+  const b = document.createElement('button');
+  b.className = 'design' + (k===state.design ? ' on' : '');
+  b.dataset.k = k;
+  b.title = k;
+  const img = document.createElement('img');
+  img.src = designCanvas(DESIGN[k], 128).toDataURL();
+  img.alt = k;
+  b.appendChild(img);
+  b.onclick = () => {
+    state.design = k;
+    document.querySelectorAll('.design').forEach(d => d.classList.toggle('on', d.dataset.k===k));
+    reapply();
+  };
+  designsEl.appendChild(b);
+}
+
+const skinsEl = document.getElementById('skins');
+SKINS.forEach((c,i) => {
+  const d = document.createElement('div');
+  d.className = 'skin' + (c===state.skin ? ' on' : '');
+  d.style.background = c;
+  d.onclick = () => {
+    state.skin = c;
+    document.querySelectorAll('.skin').forEach((s,j)=>s.classList.toggle('on', j===i));
+    if (body) body.material.color.set(c);
+  };
+  skinsEl.appendChild(d);
+});
+
+const partsEl = document.getElementById('parts');
+for (const [k,p] of Object.entries(PRESETS)){
+  const b = document.createElement('button');
+  b.className = 'chip'; b.dataset.k = k; b.textContent = p.label;
+  b.onclick = () => placePreset(k);
+  partsEl.appendChild(b);
+}
+
+document.getElementById('size').oninput = e => { state.size = parseFloat(e.target.value); reapply(); };
+document.getElementById('rot').oninput = e => { state.rot = parseFloat(e.target.value); reapply(); };
+
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight, false);
+});
+
+const clock = new THREE.Clock();
+function tick(){
+  requestAnimationFrame(tick);
+  controls.update();
+  renderer.render(scene, camera);
+}
+tick();
+</script>
+</body>
+</html>
